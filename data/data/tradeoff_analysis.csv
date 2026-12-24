@@ -1,0 +1,7 @@
+Intersection,Solution_Type,Average_Delay_Increase_pct,Maximum_Delay_Reduction_pct
+1,Efficiency-oriented,0.0,0.0
+1,Balanced,0.7926115989724728,7.384697181821376
+1,Fairness-oriented,3.0610514651174383,13.808734270009715
+2,Efficiency-oriented,0.0,0.0
+2,Balanced,3.0408183697070266,4.170920942442831
+2,Fairness-oriented,6.769022500419789,6.377422826330732
