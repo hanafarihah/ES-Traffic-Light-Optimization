@@ -1,3 +1,4 @@
+
 import numpy as np
 
 
@@ -40,12 +41,52 @@ UPSTREAM_FACTOR = 1.0
 
 SATURATION_FLOW_PER_LANE = 1800
 
-ASSUMED_EFFECTIVE_LANES = 3
+# Assumed effective lanes per approach
+ASSUMED_EFFECTIVE_LANES_1 = 2
+ASSUMED_EFFECTIVE_LANES_2 = 3
 
-SATURATION_FLOW = (
+# Intersection-specific saturation flow
+SATURATION_FLOW_1 = (
     SATURATION_FLOW_PER_LANE
-    * ASSUMED_EFFECTIVE_LANES
+    * ASSUMED_EFFECTIVE_LANES_1
 )
+
+SATURATION_FLOW_2 = (
+    SATURATION_FLOW_PER_LANE
+    * ASSUMED_EFFECTIVE_LANES_2
+)
+
+# Intersection-specific saturation flow mapping
+SATURATION_FLOWS = {
+    1: SATURATION_FLOW_1,
+    2: SATURATION_FLOW_2
+}
+
+# Intersection-specific effective lane mapping
+EFFECTIVE_LANES = {
+    1: ASSUMED_EFFECTIVE_LANES_1,
+    2: ASSUMED_EFFECTIVE_LANES_2
+}
+
+# Temporary backward compatibility for existing imports
+# Remove after all dependent modules have been updated
+ASSUMED_EFFECTIVE_LANES = ASSUMED_EFFECTIVE_LANES_2
+SATURATION_FLOW = SATURATION_FLOW_2
+
+
+# ==================================================
+# INTERSECTION-SPECIFIC SATURATION FLOW
+# ==================================================
+
+def get_saturation_flow(intersection):
+
+    if intersection not in SATURATION_FLOWS:
+
+        raise ValueError(
+            "Intersection must be 1 or 2."
+        )
+
+    return SATURATION_FLOWS[intersection]
 
 
 # ==================================================
@@ -159,7 +200,7 @@ def repair_solution(green_times):
 def calculate_hcm_delay(
     green_times,
     traffic_volume,
-    saturation_flow=SATURATION_FLOW
+    saturation_flow
 ):
 
     green_times = np.asarray(
@@ -262,7 +303,7 @@ def calculate_hcm_delay(
 def calculate_average_delay(
     green_times,
     traffic_volume,
-    saturation_flow=SATURATION_FLOW
+    saturation_flow
 ):
 
     approach_delays = calculate_hcm_delay(
@@ -292,7 +333,7 @@ def calculate_average_delay(
 def fitness_function(
     green_times,
     traffic_volume,
-    saturation_flow=SATURATION_FLOW
+    saturation_flow
 ):
 
     if not is_feasible(green_times):
@@ -313,7 +354,7 @@ def fitness_function(
 def multi_objective_fitness(
     green_times,
     traffic_volume,
-    saturation_flow=SATURATION_FLOW
+    saturation_flow
 ):
 
     if not is_feasible(green_times):
@@ -351,7 +392,7 @@ def multi_objective_fitness(
 def calculate_degree_of_saturation(
     green_times,
     traffic_volume,
-    saturation_flow=SATURATION_FLOW
+    saturation_flow
 ):
 
     green_times = np.asarray(
