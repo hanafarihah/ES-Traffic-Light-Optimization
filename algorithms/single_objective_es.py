@@ -1,3 +1,4 @@
+
 import time
 
 import numpy as np
@@ -7,7 +8,6 @@ from algorithms.traffic_model import (
     MIN_GREEN,
     MAX_GREEN,
     NUM_VARIABLES,
-    SATURATION_FLOW,
     calculate_cycle_length,
     is_feasible,
     repair_solution,
@@ -16,14 +16,14 @@ from algorithms.traffic_model import (
 
 
 # ==================================================
-# EVOLUTION STRATEGY PARAMETERS
+# SINGLE-OBJECTIVE EVOLUTION STRATEGY PARAMETERS
 # ==================================================
 
-MU = 20
+MU = 40
 
-LAMBDA = 100
+LAMBDA = 40
 
-MAX_GENERATIONS = 200
+MAX_GENERATIONS = 100
 
 INITIAL_SIGMA = 5.0
 
@@ -35,6 +35,8 @@ TAU = 1 / np.sqrt(NUM_VARIABLES)
 
 RANDOM_SEED = 42
 
+SO_EVALUATION_BUDGET = MU + LAMBDA * MAX_GENERATIONS
+
 
 # ==================================================
 # POPULATION INITIALIZATION
@@ -44,9 +46,15 @@ def initialize_population(
     traffic_volume,
     rng,
     population_size=MU,
-    saturation_flow=SATURATION_FLOW,
+    saturation_flow=None,
     initial_sigma=INITIAL_SIGMA
 ):
+
+    if saturation_flow is None:
+
+        raise ValueError(
+            "Intersection-specific saturation flow is required."
+        )
 
     population = []
 
@@ -60,7 +68,6 @@ def initialize_population(
         )
 
         if is_feasible(individual):
-
             population.append(individual)
 
     population = np.array(population)
@@ -181,8 +188,14 @@ def generate_offspring(
     traffic_volume,
     rng,
     offspring_size=LAMBDA,
-    saturation_flow=SATURATION_FLOW
+    saturation_flow=None
 ):
+
+    if saturation_flow is None:
+
+        raise ValueError(
+            "Intersection-specific saturation flow is required."
+        )
 
     offspring = []
 
@@ -323,12 +336,15 @@ def validate_es_parameters(
             "Total traffic volume must be positive."
         )
 
+    # Validate parent population size
     if not isinstance(mu, (int, np.integer)) or mu < 2:
 
         raise ValueError(
-            "Parent population must be an integer of at least 2."
+            "Parent population must be an integer "
+            "of at least 2."
         )
 
+    # Validate offspring population size
     if (
         not isinstance(lambda_, (int, np.integer))
         or lambda_ < 1
@@ -338,6 +354,7 @@ def validate_es_parameters(
             "Offspring population must be a positive integer."
         )
 
+    # Validate number of generations
     if (
         not isinstance(max_generations, (int, np.integer))
         or max_generations < 1
@@ -347,6 +364,7 @@ def validate_es_parameters(
             "Maximum generations must be a positive integer."
         )
 
+    # Validate initial mutation step size
     if (
         not np.isfinite(initial_sigma)
         or not MIN_SIGMA <= initial_sigma <= MAX_SIGMA
@@ -356,15 +374,27 @@ def validate_es_parameters(
             "Initial sigma must be between 0.1 and 20."
         )
 
+    # Require explicit intersection-specific saturation flow
+    if saturation_flow is None:
+
+        raise ValueError(
+            "Intersection-specific saturation flow is required."
+        )
+
     saturation_flow = np.asarray(
         saturation_flow,
         dtype=float
     )
 
-    if saturation_flow.shape not in [(), (NUM_VARIABLES,)]:
+    # Support scalar or approach-specific saturation flow
+    if saturation_flow.shape not in [
+        (),
+        (NUM_VARIABLES,)
+    ]:
 
         raise ValueError(
-            "Expected one saturation flow or four approach values."
+            "Expected one saturation flow "
+            "or four approach values."
         )
 
     if (
@@ -389,10 +419,11 @@ def evolution_strategy(
     lambda_=LAMBDA,
     max_generations=MAX_GENERATIONS,
     seed=RANDOM_SEED,
-    saturation_flow=SATURATION_FLOW,
+    saturation_flow=None,
     initial_sigma=INITIAL_SIGMA
 ):
 
+    # Validate optimization parameters
     traffic_volume = validate_es_parameters(
         traffic_volume,
         mu,
@@ -402,6 +433,7 @@ def evolution_strategy(
         saturation_flow
     )
 
+    # Start execution timer
     start_time = time.perf_counter()
 
     # Initialize reproducible random generator
@@ -418,6 +450,7 @@ def evolution_strategy(
         )
     )
 
+    # Count initial population evaluations
     evaluations = mu
 
     history = []
@@ -451,6 +484,7 @@ def evolution_strategy(
             saturation_flow=saturation_flow
         )
 
+        # Update fitness evaluation count
         evaluations += lambda_
 
         # Select survivors for next generation
@@ -486,8 +520,11 @@ def evolution_strategy(
         fitness_values[best_index]
     )
 
-    best_sigma = float(sigmas[best_index])
+    best_sigma = float(
+        sigmas[best_index]
+    )
 
+    # Calculate computational execution time
     execution_time = (
         time.perf_counter() - start_time
     )
@@ -495,25 +532,16 @@ def evolution_strategy(
     # Return optimization results
     return {
         "best_solution": best_solution,
-
         "best_fitness": best_fitness,
-
         "best_sigma": best_sigma,
-
         "cycle_length": calculate_cycle_length(
             best_solution
         ),
-
         "execution_time": execution_time,
-
         "evaluations": evaluations,
-
         "history": pd.DataFrame(history),
-
         "final_population": population,
-
         "final_sigmas": sigmas,
-
         "final_fitness": fitness_values
     }
 
