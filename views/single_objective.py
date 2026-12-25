@@ -11,12 +11,18 @@ from utils.data_loader import (
 )
 
 from algorithms.single_objective_es import (
+    MU,
+    LAMBDA,
+    MAX_GENERATIONS,
+    INITIAL_SIGMA,
+    RANDOM_SEED,
+    SO_EVALUATION_BUDGET,
     evolution_strategy,
     convergence_generation
 )
 
 from algorithms.traffic_model import (
-    SATURATION_FLOW,
+    get_saturation_flow,
     APPROACH_ORDER,
     calculate_hcm_delay,
     calculate_average_delay,
@@ -55,6 +61,8 @@ def render(intersection):
         default_traffic,
         original_green
     ) = get_intersection_data(intersection)
+
+    nominal_saturation_flow = get_saturation_flow(intersection)
 
     mode = st.radio(
         "Optimization Mode",
@@ -96,7 +104,7 @@ def render(intersection):
 
         traffic_volume = default_traffic.copy()
 
-        saturation_flow = SATURATION_FLOW
+        saturation_flow = nominal_saturation_flow
 
         history = load_convergence(
             intersection,
@@ -112,13 +120,16 @@ def render(intersection):
         )
 
         run_parameters = {
-            "Parent Population": 20,
-            "Offspring Population": 100,
-            "Generations": 200,
-            "Initial Sigma": 5.0,
-            "Random Seed": 42,
+            "Parent Population": MU,
+            "Offspring Population": LAMBDA,
+            "Generations": MAX_GENERATIONS,
+            "Initial Sigma": INITIAL_SIGMA,
+            "Random Seed": RANDOM_SEED,
             "Saturation Flow": saturation_flow
         }
+
+        if evaluations != SO_EVALUATION_BUDGET:
+            st.warning("Saved evaluation count differs from the finalized experimental budget. Check the uploaded CSV files.")
 
         st.info(
             "Displaying the original Google Colab "
@@ -132,13 +143,17 @@ def render(intersection):
     else:
 
         st.markdown("### Algorithm Parameters")
+        st.caption(
+            "Defaults match the finalized group experiment. Changing the settings or demand "
+            "creates an exploratory scenario, not a controlled group comparison."
+        )
 
         session_key = (
-            f"single_live_result_{intersection}"
+            f"single_live_result_final_{intersection}"
         )
 
         with st.form(
-            key=f"single_es_form_{intersection}"
+            key=f"single_es_form_final_{intersection}"
         ):
 
             col1, col2, col3 = st.columns(3)
@@ -149,7 +164,7 @@ def render(intersection):
                     "Parent Population (μ)",
                     min_value=5,
                     max_value=50,
-                    value=20,
+                    value=MU,
                     step=5
                 )
 
@@ -157,7 +172,7 @@ def render(intersection):
                     "Initial Mutation Step Size (σ)",
                     min_value=0.1,
                     max_value=20.0,
-                    value=5.0,
+                    value=INITIAL_SIGMA,
                     step=0.1
                 )
 
@@ -167,7 +182,7 @@ def render(intersection):
                     "Offspring Population (λ)",
                     min_value=20,
                     max_value=200,
-                    value=100,
+                    value=LAMBDA,
                     step=10
                 )
 
@@ -175,7 +190,7 @@ def render(intersection):
                     "Random Seed",
                     min_value=0,
                     max_value=999999,
-                    value=42,
+                    value=RANDOM_SEED,
                     step=1
                 )
 
@@ -185,7 +200,7 @@ def render(intersection):
                     "Maximum Generations",
                     min_value=20,
                     max_value=500,
-                    value=200,
+                    value=MAX_GENERATIONS,
                     step=10
                 )
 
@@ -193,8 +208,9 @@ def render(intersection):
                     "Saturation Flow (veh/h)",
                     min_value=1800,
                     max_value=9000,
-                    value=5400,
-                    step=100
+                    value=int(nominal_saturation_flow),
+                    step=100,
+                    key=f"single_saturation_final_{intersection}"
                 )
 
             # Traffic demand customization
@@ -226,6 +242,8 @@ def render(intersection):
                 traffic_volume,
                 dtype=float
             )
+
+            st.caption(f"Fitness evaluations for the last submitted or default form settings: {mu + lambda_ * generations:,}")
 
             submitted = st.form_submit_button(
                 "Run Evolution Strategy",
@@ -329,6 +347,14 @@ def render(intersection):
         execution_time = result["execution_time"]
 
         evaluations = result["evaluations"]
+        if (
+            run_parameters["Parent Population"] != MU
+            or run_parameters["Offspring Population"] != LAMBDA
+            or run_parameters["Generations"] != MAX_GENERATIONS
+            or saturation_flow != nominal_saturation_flow
+            or not np.array_equal(traffic_volume, default_traffic)
+        ):
+            st.caption("Exploratory result: not directly comparable with the standard group experiment.")
 
         st.caption(
             "Results correspond to the most recent "
