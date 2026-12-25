@@ -1,3 +1,4 @@
+
 import time
 
 import numpy as np
@@ -7,16 +8,12 @@ from algorithms.traffic_model import (
     MIN_GREEN,
     MAX_GREEN,
     NUM_VARIABLES,
-    SATURATION_FLOW,
     calculate_cycle_length,
     is_feasible,
     multi_objective_fitness
 )
 
 from algorithms.single_objective_es import (
-    MU,
-    LAMBDA,
-    MAX_GENERATIONS,
     INITIAL_SIGMA,
     RANDOM_SEED,
     select_parents,
@@ -27,16 +24,39 @@ from algorithms.single_objective_es import (
 
 
 # ==================================================
+# MULTI-OBJECTIVE ES PARAMETERS
+# ==================================================
+
+MO_MU = 40
+
+MO_LAMBDA = 40
+
+MO_MAX_GENERATIONS = 300
+
+MO_EVALUATION_BUDGET = (
+    MO_MU + MO_LAMBDA * MO_MAX_GENERATIONS
+)
+
+HYPERVOLUME_REFERENCE_POINT = (1.0, 1.0)
+
+# Compatibility aliases
+MU = MO_MU
+LAMBDA = MO_LAMBDA
+MAX_GENERATIONS = MO_MAX_GENERATIONS
+
+
+# ==================================================
 # PARETO DOMINANCE
 # ==================================================
 
 def dominates(solution_a, solution_b):
 
     solution_a = np.asarray(solution_a)
-
     solution_b = np.asarray(solution_b)
 
-    no_worse = np.all(solution_a <= solution_b)
+    no_worse = np.all(
+        solution_a <= solution_b
+    )
 
     strictly_better = np.any(
         solution_a < solution_b
@@ -179,7 +199,7 @@ def crowding_distance(objective_values):
 
 def select_pareto_indices(
     objective_values,
-    population_size=MU
+    population_size=MO_MU
 ):
 
     objective_values = np.asarray(
@@ -264,9 +284,10 @@ def select_multi_objective_survivors(
     offspring,
     offspring_sigmas,
     offspring_objectives,
-    population_size=MU
+    population_size=MO_MU
 ):
 
+    # Combine parents and offspring
     combined_population = np.vstack(
         (population, offspring)
     )
@@ -279,6 +300,8 @@ def select_multi_objective_survivors(
         (objective_values, offspring_objectives)
     )
 
+    # Select survivors based on Pareto rank
+    # and crowding distance
     selected_indices = select_pareto_indices(
         combined_objectives,
         population_size
@@ -299,10 +322,17 @@ def select_multi_objective_survivors(
 def initialize_multi_objective_population(
     traffic_volume,
     rng,
-    population_size=MU,
-    saturation_flow=SATURATION_FLOW,
+    population_size=MO_MU,
+    saturation_flow=None,
     initial_sigma=INITIAL_SIGMA
 ):
+
+    if saturation_flow is None:
+
+        raise ValueError(
+            "Saturation flow must be explicitly provided "
+            "for the selected intersection."
+        )
 
     population = []
 
@@ -327,12 +357,15 @@ def initialize_multi_objective_population(
     )
 
     objective_values = np.array([
+
         multi_objective_fitness(
             individual,
             traffic_volume,
             saturation_flow
         )
+
         for individual in population
+
     ])
 
     return population, sigmas, objective_values
@@ -347,9 +380,16 @@ def generate_multi_objective_offspring(
     sigmas,
     traffic_volume,
     rng,
-    offspring_size=LAMBDA,
-    saturation_flow=SATURATION_FLOW
+    offspring_size=MO_LAMBDA,
+    saturation_flow=None
 ):
+
+    if saturation_flow is None:
+
+        raise ValueError(
+            "Saturation flow must be explicitly provided "
+            "for the selected intersection."
+        )
 
     offspring = []
 
@@ -380,7 +420,9 @@ def generate_multi_objective_offspring(
             rng
         )
 
-        # Evaluate both objectives
+        # Evaluate both objectives:
+        # 1. Traffic-volume-weighted average delay
+        # 2. Maximum approach delay
         child_objectives = multi_objective_fitness(
             child,
             traffic_volume,
@@ -408,14 +450,15 @@ def generate_multi_objective_offspring(
 
 def multi_objective_evolution_strategy(
     traffic_volume,
-    mu=MU,
-    lambda_=LAMBDA,
-    max_generations=MAX_GENERATIONS,
+    mu=MO_MU,
+    lambda_=MO_LAMBDA,
+    max_generations=MO_MAX_GENERATIONS,
     seed=RANDOM_SEED,
-    saturation_flow=SATURATION_FLOW,
+    saturation_flow=None,
     initial_sigma=INITIAL_SIGMA
 ):
 
+    # Validate algorithm parameters
     traffic_volume = validate_es_parameters(
         traffic_volume,
         mu,
@@ -429,6 +472,7 @@ def multi_objective_evolution_strategy(
 
     rng = np.random.default_rng(seed)
 
+    # Initialize parent population
     population, sigmas, objectives = (
         initialize_multi_objective_population(
             traffic_volume,
@@ -441,6 +485,7 @@ def multi_objective_evolution_strategy(
 
     history = []
 
+    # Include initial population evaluations
     evaluations = mu
 
     fronts, ranks = non_dominated_sort(
@@ -449,22 +494,31 @@ def multi_objective_evolution_strategy(
 
     # Record initial generation
     history.append({
+
         "Generation": 0,
+
         "Evaluations": evaluations,
+
         "Best_Average_Delay": np.min(
             objectives[:, 0]
         ),
+
         "Best_Maximum_Delay": np.min(
             objectives[:, 1]
         ),
+
         "Mean_Average_Delay": np.mean(
             objectives[:, 0]
         ),
+
         "Mean_Maximum_Delay": np.mean(
             objectives[:, 1]
         ),
+
         "Pareto_Front_Size": len(fronts[0]),
+
         "Mean_Sigma": np.mean(sigmas)
+
     })
 
     # Evolution process
@@ -473,10 +527,12 @@ def multi_objective_evolution_strategy(
         max_generations + 1
     ):
 
+        # Generate offspring
         (
             offspring,
             offspring_sigmas,
             offspring_objectives
+
         ) = generate_multi_objective_offspring(
             population,
             sigmas,
@@ -486,13 +542,17 @@ def multi_objective_evolution_strategy(
             saturation_flow=saturation_flow
         )
 
+        # Each offspring counts as one
+        # fitness evaluation
         evaluations += lambda_
 
+        # Elitist (mu + lambda) survivor selection
         (
             population,
             sigmas,
             objectives,
             selected_indices
+
         ) = select_multi_objective_survivors(
             population,
             sigmas,
@@ -503,27 +563,38 @@ def multi_objective_evolution_strategy(
             population_size=mu
         )
 
+        # Obtain updated Pareto front
         fronts, ranks = non_dominated_sort(
             objectives
         )
 
+        # Record generation history
         history.append({
+
             "Generation": generation,
+
             "Evaluations": evaluations,
+
             "Best_Average_Delay": np.min(
                 objectives[:, 0]
             ),
+
             "Best_Maximum_Delay": np.min(
                 objectives[:, 1]
             ),
+
             "Mean_Average_Delay": np.mean(
                 objectives[:, 0]
             ),
+
             "Mean_Maximum_Delay": np.mean(
                 objectives[:, 1]
             ),
+
             "Pareto_Front_Size": len(fronts[0]),
+
             "Mean_Sigma": np.mean(sigmas)
+
         })
 
     # Extract final approximate Pareto front
@@ -538,6 +609,7 @@ def multi_objective_evolution_strategy(
     )
 
     return {
+
         "pareto_solutions": (
             population[pareto_indices].copy()
         ),
@@ -563,6 +635,7 @@ def multi_objective_evolution_strategy(
         "execution_time": execution_time,
 
         "evaluations": evaluations
+
     }
 
 
@@ -578,8 +651,11 @@ def create_pareto_dataframe(result):
     )
 
     pareto_df["Cycle_Length"] = [
+
         calculate_cycle_length(individual)
+
         for individual in result["pareto_solutions"]
+
     ]
 
     pareto_df["Average_Delay"] = (
@@ -624,11 +700,12 @@ def select_representative_solutions(
         ["Average_Delay", "Maximum_Delay"]
     ].to_numpy()
 
-    # Extreme solutions
+    # Efficiency-oriented solution
     efficiency_index = np.argmin(
         objectives[:, 0]
     )
 
+    # Fairness-oriented solution
     fairness_index = np.argmin(
         objectives[:, 1]
     )
@@ -660,17 +737,23 @@ def select_representative_solutions(
 
     # Weighted ideal-point distance
     weights = np.array([
+
         2 * efficiency_weight,
+
         2 * (1 - efficiency_weight)
+
     ])
 
     distances = np.sqrt(
+
         np.sum(
             weights * normalized ** 2,
             axis=1
         )
+
     )
 
+    # Balanced solution
     balanced_index = np.argmin(distances)
 
     pareto_df["Ideal_Distance"] = distances
@@ -704,7 +787,7 @@ def select_representative_solutions(
 
 def calculate_hypervolume_2d(
     objective_values,
-    reference_point=(1.0, 1.0)
+    reference_point=HYPERVOLUME_REFERENCE_POINT
 ):
 
     points = np.asarray(
@@ -717,9 +800,32 @@ def calculate_hypervolume_2d(
         dtype=float
     )
 
+    if points.size == 0:
+
+        return 0.0
+
+    if points.ndim != 2 or points.shape[1] != 2:
+
+        raise ValueError(
+            "Expected an objective matrix with two columns."
+        )
+
+    if (
+        reference.shape != (2,)
+        or not np.all(np.isfinite(reference))
+    ):
+
+        raise ValueError(
+            "Invalid hypervolume reference point."
+        )
+
+    # Retain finite points within reference bounds
     valid = (
+
         np.all(np.isfinite(points), axis=1)
+
         & np.all(points <= reference, axis=1)
+
     )
 
     points = points[valid]
@@ -728,11 +834,14 @@ def calculate_hypervolume_2d(
 
         return 0.0
 
+    # Sort by the first objective
     points = points[
+
         np.argsort(
             points[:, 0],
             kind="stable"
         )
+
     ]
 
     hypervolume = 0.0
@@ -752,3 +861,62 @@ def calculate_hypervolume_2d(
             previous_y = y
 
     return float(hypervolume)
+
+
+# ==================================================
+# BASELINE-NORMALIZED HYPERVOLUME
+# ==================================================
+
+def calculate_normalized_hypervolume(
+    objective_values,
+    baseline_average_delay,
+    baseline_maximum_delay
+):
+
+    objective_values = np.asarray(
+        objective_values,
+        dtype=float
+    )
+
+    baseline_objectives = np.array(
+        [
+            baseline_average_delay,
+            baseline_maximum_delay
+        ],
+        dtype=float
+    )
+
+    if (
+        baseline_objectives.shape != (2,)
+        or not np.all(np.isfinite(baseline_objectives))
+        or np.any(baseline_objectives <= 0)
+    ):
+
+        raise ValueError(
+            "Baseline delays must be finite and positive."
+        )
+
+    if objective_values.size == 0:
+
+        return 0.0
+
+    if (
+        objective_values.ndim != 2
+        or objective_values.shape[1] != 2
+    ):
+
+        raise ValueError(
+            "Expected an objective matrix with two columns."
+        )
+
+    # Normalize both objectives using
+    # existing signal timing delays
+    normalized_objectives = (
+        objective_values / baseline_objectives
+    )
+
+    # Common group reference point: (1, 1)
+    return calculate_hypervolume_2d(
+        normalized_objectives,
+        reference_point=HYPERVOLUME_REFERENCE_POINT
+    )
