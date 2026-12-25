@@ -14,7 +14,10 @@ from algorithms.traffic_model import (
     MIN_CYCLE,
     MAX_CYCLE,
     TOTAL_CLEARANCE_TIME,
-    SATURATION_FLOW
+    APPROACH_ORDER,
+    EFFECTIVE_LANES,
+    SATURATION_FLOW_PER_LANE,
+    get_saturation_flow
 )
 
 
@@ -30,7 +33,6 @@ ORANGE = "#D97706"
 
 GRAY = "#94A3B8"
 
-APPROACH_ORDER = ["NB", "SB", "WB", "EB"]
 
 
 # ==================================================
@@ -45,6 +47,9 @@ def render(intersection):
         traffic_volume,
         original_green
     ) = get_intersection_data(intersection)
+
+    saturation_flow = get_saturation_flow(intersection)
+    effective_lanes = EFFECTIVE_LANES[intersection]
 
     # Load optimization comparison results
     comparison = load_multi_objective_comparison()
@@ -436,7 +441,9 @@ def render(intersection):
                 "Minimum Cycle",
                 "Maximum Cycle",
                 "Total Clearance Time",
-                "Assumed Saturation Flow"
+                "Assumed Effective Lanes per Approach",
+                "Saturation Flow per Lane",
+                "Assumed Saturation Flow per Approach"
             ],
             "Value": [
                 f"{MIN_GREEN} s",
@@ -444,7 +451,9 @@ def render(intersection):
                 f"{MIN_CYCLE} s",
                 f"{MAX_CYCLE} s",
                 f"{TOTAL_CLEARANCE_TIME} s",
-                f"{SATURATION_FLOW:,} veh/h"
+                f"{effective_lanes}",
+                f"{SATURATION_FLOW_PER_LANE:,} veh/h",
+                f"{saturation_flow:,} veh/h"
             ]
         })
 
@@ -472,8 +481,10 @@ def render(intersection):
             - Missing traffic movement values are
               treated as zero.
 
-            - Saturation flow is assumed to be
-              5,400 vehicles per hour per approach.
+            - Saturation flow is assumed to be 1,800 veh/h per lane,
+              with 2 effective lanes per approach at Intersection 1
+              and 3 at Intersection 2 (3,600 and 5,400 veh/h respectively).
+              The source paper does not specify lane counts.
 
             - Traffic demand is static within each
               evaluated scenario.
