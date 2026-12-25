@@ -10,15 +10,21 @@ from utils.data_loader import (
 )
 
 from algorithms.multi_objective_es import (
+    MO_MU,
+    MO_LAMBDA,
+    MO_MAX_GENERATIONS,
+    MO_EVALUATION_BUDGET,
     multi_objective_evolution_strategy,
     create_pareto_dataframe,
     select_representative_solutions,
-    calculate_hypervolume_2d
+    calculate_normalized_hypervolume
 )
+
+from algorithms.single_objective_es import INITIAL_SIGMA, RANDOM_SEED
 
 from algorithms.traffic_model import (
     APPROACH_ORDER,
-    SATURATION_FLOW,
+    get_saturation_flow,
     calculate_hcm_delay,
     calculate_cycle_length,
     calculate_improvement,
@@ -55,6 +61,8 @@ def render(intersection):
         original_green
     ) = get_intersection_data(intersection)
 
+    nominal_saturation_flow = get_saturation_flow(intersection)
+
     mode = st.radio(
         "Optimization Mode",
         [
@@ -83,15 +91,27 @@ def render(intersection):
 
         traffic_volume = default_traffic.copy()
 
-        saturation_flow = SATURATION_FLOW
+        saturation_flow = nominal_saturation_flow
 
         evaluations = int(
             history["Evaluations"].iloc[-1]
         )
 
+        run_parameters = {
+            "Parent Population": MO_MU,
+            "Offspring Population": MO_LAMBDA,
+            "Generations": MO_MAX_GENERATIONS,
+            "Initial Sigma": INITIAL_SIGMA,
+            "Random Seed": RANDOM_SEED,
+            "Saturation Flow": saturation_flow
+        }
+
         execution_time = None
 
         run_token = "precomputed"
+
+        if evaluations != MO_EVALUATION_BUDGET:
+            st.warning("Saved evaluation count differs from the finalized experimental budget. Check the uploaded CSV files.")
 
         st.info(
             "Displaying the original multi-objective "
@@ -106,13 +126,17 @@ def render(intersection):
     else:
 
         st.markdown("### Algorithm Parameters")
+        st.caption(
+            "Defaults match the finalized group experiment. Changing the settings or demand "
+            "creates an exploratory scenario, not a controlled group comparison."
+        )
 
         session_key = (
-            f"multi_live_result_{intersection}"
+            f"multi_live_result_final_{intersection}"
         )
 
         with st.form(
-            key=f"multi_es_form_{intersection}"
+            key=f"multi_es_form_final_{intersection}"
         ):
 
             col1, col2, col3 = st.columns(3)
@@ -123,7 +147,7 @@ def render(intersection):
                     "Parent Population (μ)",
                     min_value=5,
                     max_value=50,
-                    value=20,
+                    value=MO_MU,
                     step=5
                 )
 
@@ -131,7 +155,7 @@ def render(intersection):
                     "Initial Mutation Step Size (σ)",
                     min_value=0.1,
                     max_value=20.0,
-                    value=5.0,
+                    value=INITIAL_SIGMA,
                     step=0.1
                 )
 
@@ -141,7 +165,7 @@ def render(intersection):
                     "Offspring Population (λ)",
                     min_value=20,
                     max_value=200,
-                    value=100,
+                    value=MO_LAMBDA,
                     step=10
                 )
 
@@ -149,7 +173,7 @@ def render(intersection):
                     "Random Seed",
                     min_value=0,
                     max_value=999999,
-                    value=42,
+                    value=RANDOM_SEED,
                     step=1
                 )
 
@@ -159,7 +183,7 @@ def render(intersection):
                     "Maximum Generations",
                     min_value=20,
                     max_value=500,
-                    value=200,
+                    value=MO_MAX_GENERATIONS,
                     step=10
                 )
 
@@ -167,8 +191,9 @@ def render(intersection):
                     "Saturation Flow (veh/h)",
                     min_value=1800,
                     max_value=9000,
-                    value=5400,
-                    step=100
+                    value=int(nominal_saturation_flow),
+                    step=100,
+                    key=f"multi_saturation_final_{intersection}"
                 )
 
             # Customize traffic demand
@@ -200,6 +225,8 @@ def render(intersection):
                 traffic_volume,
                 dtype=float
             )
+
+            st.caption(f"Fitness evaluations for the last submitted or default form settings: {mu + lambda_ * generations:,}")
 
             submitted = st.form_submit_button(
                 "Run Multi-objective ES",
@@ -258,7 +285,15 @@ def render(intersection):
                             saturation_flow
                         ),
 
-                        "run_number": run_number
+                        "run_number": run_number,
+                        "parameters": {
+                            "Parent Population": mu,
+                            "Offspring Population": lambda_,
+                            "Generations": generations,
+                            "Initial Sigma": initial_sigma,
+                            "Random Seed": int(seed),
+                            "Saturation Flow": saturation_flow
+                        }
                     }
 
                     st.success(
@@ -281,6 +316,7 @@ def render(intersection):
 
         saved = st.session_state[session_key]
 
+        run_parameters = saved["parameters"]
         result = saved["result"]
 
         traffic_volume = saved["traffic_volume"]
@@ -294,6 +330,14 @@ def render(intersection):
         history = result["history"]
 
         evaluations = result["evaluations"]
+        if (
+            run_parameters["Parent Population"] != MO_MU
+            or run_parameters["Offspring Population"] != MO_LAMBDA
+            or run_parameters["Generations"] != MO_MAX_GENERATIONS
+            or saturation_flow != nominal_saturation_flow
+            or not np.array_equal(traffic_volume, default_traffic)
+        ):
+            st.caption("Exploratory result: not directly comparable with the standard group experiment.")
 
         execution_time = result["execution_time"]
 
@@ -337,20 +381,10 @@ def render(intersection):
         baseline_delays
     )
 
-    baseline_objectives = np.array([
+    hypervolume = calculate_normalized_hypervolume(
+        pareto_df[["Average_Delay", "Maximum_Delay"]].to_numpy(),
         baseline_average,
         baseline_maximum
-    ])
-
-    normalized_objectives = (
-        pareto_df[
-            ["Average_Delay", "Maximum_Delay"]
-        ].to_numpy()
-        / baseline_objectives
-    )
-
-    hypervolume = calculate_hypervolume_2d(
-        normalized_objectives
     )
 
 
@@ -409,6 +443,16 @@ def render(intersection):
     # ==================================================
     # OBJECTIVE PREFERENCE
     # ==================================================
+
+    with st.expander("Optimization Configuration"):
+        st.dataframe(
+            pd.DataFrame({
+                "Parameter": list(run_parameters),
+                "Value": list(run_parameters.values())
+            }),
+            hide_index=True,
+            use_container_width=True
+        )
 
     st.divider()
 
