@@ -20,6 +20,14 @@ from utils.data_loader import (
 )
 
 
+from algorithms.traffic_model import get_saturation_flow
+from algorithms.single_objective_es import SO_EVALUATION_BUDGET
+from algorithms.multi_objective_es import MO_EVALUATION_BUDGET
+
+
+GROUP_REFERENCE_DELAYS = {1: 57.50625, 2: 47.27080}
+EXPECTED_RUNS = 30
+
 BLUE = "#1D4ED8"
 GREEN = "#16A34A"
 ORANGE = "#D97706"
@@ -49,6 +57,17 @@ def filter_intersection(df, intersection):
 # INDEPENDENT RUNS
 # ==================================================
 
+def show_experiment_checks(runs, expected_evaluations):
+    st.caption(f"Standard experiment: {EXPECTED_RUNS} independent runs, {expected_evaluations:,} fitness evaluations per run (including the initial population).")
+    if len(runs) != EXPECTED_RUNS:
+        st.warning(f"Expected {EXPECTED_RUNS} runs but found {len(runs)} in the saved data.")
+    if "Fitness_Evaluations" in runs.columns:
+        if not runs["Fitness_Evaluations"].eq(expected_evaluations).all():
+            st.warning("Some saved runs do not match the agreed evaluation budget.")
+    else:
+        st.warning("The saved run data has no fitness evaluation count column.")
+
+
 def render_independent_runs(intersection):
 
     runs = filter_intersection(
@@ -70,6 +89,7 @@ def render_independent_runs(intersection):
         return
 
     st.subheader("Independent ES Experiments")
+    show_experiment_checks(runs, SO_EVALUATION_BUDGET)
 
     st.write(
         "Evaluate single-objective Evolution Strategy "
@@ -105,6 +125,11 @@ def render_independent_runs(intersection):
         "Feasible Runs",
         f"{feasible_count}/{len(runs)}"
     )
+
+    extra = st.columns(3)
+    extra[0].metric("Best Delay", f"{runs['Best_Delay'].min():.6f} s/veh")
+    extra[1].metric("Worst Delay", f"{runs['Best_Delay'].max():.6f} s/veh")
+    extra[2].metric("Delay Std. Dev.", f"{runs['Best_Delay'].std():.3e} s/veh")
 
     left, right = st.columns(2)
 
@@ -236,11 +261,15 @@ def render_accuracy(intersection):
 
     st.write(
         "Compare the ES solutions against the "
-        "independent multi-start SLSQP numerical "
-        "reference under the same traffic model."
+        "common group numerical reference, checked using "
+        "multi-start SLSQP under the same traffic model."
     )
 
     result = comparison.iloc[0]
+    group_reference = GROUP_REFERENCE_DELAYS[intersection]
+    st.caption(f"Agreed group reference: {group_reference:.5f} s/veh.")
+    if not np.isclose(result["Reference_Delay"], group_reference, rtol=0, atol=1e-8):
+        st.warning("The saved reference differs from the common group benchmark. Verify the updated accuracy CSV files before comparing algorithms.")
 
     cols = st.columns(4)
 
@@ -352,6 +381,7 @@ def render_multi_objective_quality(intersection):
         return
 
     st.subheader("Multi-objective Solution Quality")
+    show_experiment_checks(runs, MO_EVALUATION_BUDGET)
 
     cols = st.columns(4)
 
@@ -374,6 +404,12 @@ def render_multi_objective_quality(intersection):
         "Mean Unique Pareto Points",
         f"{runs['Unique_Pareto_Points'].mean():.2f}"
     )
+
+    if {"Min_Average_Delay", "Min_Maximum_Delay"}.issubset(runs.columns):
+        avg_col, max_col = st.columns(2)
+        avg_col.metric("Lowest Average Delay Across Runs", f"{runs['Min_Average_Delay'].min():.5f} s/veh")
+        max_col.metric("Lowest Maximum Delay Across Runs", f"{runs['Min_Maximum_Delay'].min():.5f} s/veh")
+        st.caption("These objective minima may be attained by different schedules.")
 
     left, right = st.columns(2)
 
@@ -472,8 +508,9 @@ def render_multi_objective_quality(intersection):
     st.caption(
         "Hypervolume measures the dominated area "
         "relative to a fixed baseline-normalized "
-        "reference point. Compare values using "
-        "the same intersection and reference."
+        "reference point (1, 1). Both objectives are divided by their "
+        "existing-timing delay values. Compare values using the same "
+        "intersection and reference."
 
 
     )
@@ -519,6 +556,9 @@ def render_sensitivity(intersection):
         "reoptimized ES schedule."
     )
 
+    nominal_flow = get_saturation_flow(intersection)
+    st.caption(f"Nominal group setting for this intersection: {nominal_flow:,} veh/h per approach. Other capacities are sensitivity scenarios.")
+
     fig_sensitivity = go.Figure()
 
     for column, label, color in [
@@ -563,6 +603,7 @@ def render_sensitivity(intersection):
     scenario = st.selectbox(
         "Explore Capacity Scenario",
         summary["Scenario"].tolist(),
+        index=next((i for i, flow in enumerate(summary["Saturation_Flow"]) if flow == nominal_flow), 0),
         key=f"sensitivity_scenario_{intersection}"
     )
 
